@@ -1,0 +1,20 @@
+.ncc-ms { position: relative; max-width: 320px; }
+.ncc-ms-dim { opacity: 0.55; }
+.ncc-ms-button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 10px; background: #fff; border: 1px solid #8c8f94; border-radius: 4px; cursor: pointer; font-size: 13px; text-align: left; }
+.ncc-ms-button:focus { outline: 2px solid #2451b5; outline-offset: 1px; }
+.ncc-ms-button[disabled] { cursor: not-allowed; background: #f0f0f1; }
+.ncc-ms-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ncc-ms-caret { color: #50575e; font-size: 10px; flex-shrink: 0; }
+.ncc-ms-native { display: none; }
+.ncc-ms:not(.ncc-js) .ncc-ms-native { display: block; width: 100%; }
+.ncc-ms:not(.ncc-js) .ncc-ms-button, .ncc-ms:not(.ncc-js) .ncc-ms-panel { display: none; }
+.ncc-ms-panel { position: absolute; z-index: 20; top: 100%; left: 0; right: 0; margin-top: 2px; background: #fff; border: 1px solid #8c8f94; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,0.12); max-height: 260px; overflow-y: auto; }
+.ncc-ms-search { width: 100%; box-sizing: border-box; padding: 6px 10px; border: none; border-bottom: 1px solid #dcdcde; font-size: 13px; }
+.ncc-ms-search:focus { outline: none; }
+.ncc-ms-options { list-style: none; margin: 0; padding: 4px 0; }
+.ncc-ms-option { display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
+.ncc-ms-option:hover, .ncc-ms-option.is-active { background: #f3f6fb; }
+.ncc-ms-option.is-hidden { display: none; }
+.ncc-ms-check { width: 14px; height: 14px; flex-shrink: 0; border: 1px solid #8c8f94; border-radius: 3px; box-sizing: border-box; }
+.ncc-ms-option[aria-selected="true"] .ncc-ms-check { background: #2451b5; border-color: #2451b5; }
+.ncc-ms-option-label { overflow-wrap: anywhere; }

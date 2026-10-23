@@ -1,0 +1,112 @@
+.ncc-wrap { max-width: 1180px; }
+.ncc-wrap h1.ncc-title { display: flex; align-items: center; gap: 10px; font-size: 23px; margin-bottom: 4px; }
+.ncc-wrap .ncc-subtitle { color: #50575e; margin-top: 0; margin-bottom: 20px; }
+.ncc-brand-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #2451b5; }
+
+/* Grouped top navigation — replaces a flat 9-item strip with fewer, clearer groups. */
+.ncc-nav { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #dcdcde; margin: 0 0 24px; padding: 0; list-style: none; }
+.ncc-nav a { display: inline-block; padding: 10px 14px; text-decoration: none; color: #50575e; border-bottom: 2px solid transparent; font-weight: 500; border-radius: 4px 4px 0 0; }
+.ncc-nav a:hover { color: #2451b5; background: #f3f6fb; }
+.ncc-nav a.ncc-nav-active { color: #2451b5; border-bottom-color: #2451b5; background: #f3f6fb; }
+
+/* Secondary in-page sub-navigation, used by the grouped AI & Media area. */
+.ncc-subnav { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; }
+.ncc-subnav a { padding: 6px 12px; border-radius: 999px; background: #f0f0f1; color: #3c434a; text-decoration: none; font-size: 13px; font-weight: 500; }
+.ncc-subnav a.ncc-subnav-active { background: #2451b5; color: #fff; }
+
+.ncc-cards { display: flex; flex-wrap: wrap; gap: 16px; margin: 16px 0; align-items: stretch; }
+.ncc-card { background: #fff; border: 1px solid #dcdcde; border-radius: 8px; padding: 16px 20px; min-width: 260px; flex: 1 1 280px; box-sizing: border-box; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
+.ncc-card h2 { margin-top: 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.04em; color: #50575e; border: none; padding: 0; }
+.ncc-card--wide { flex-basis: 100%; margin: 0 0 16px; }
+.ncc-danger-zone { border-color: #d63638; background: #fcf0f1; }
+.ncc-danger-zone h2 { color: #8a1f1f; }
+.button.ncc-btn-destructive { color: #d63638; border-color: #d63638; background: #fff; }
+.button.ncc-btn-destructive:hover, .button.ncc-btn-destructive:focus { color: #fff; border-color: #d63638; background: #d63638; }
+.ncc-status-muted { color: #757575; }
+.ncc-page-intro { max-width: 760px; }
+.ncc-table-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+
+.ncc-status-table { width: 100%; table-layout: fixed; }
+.ncc-status-table th { text-align: left; padding: 6px 8px 6px 0; white-space: nowrap; width: 40%; font-weight: 500; color: #3c434a; vertical-align: top; }
+.ncc-status-table td { padding: 6px 0; word-break: break-word; overflow-wrap: anywhere; }
+.ncc-status-table .description { color: #757575; }
+
+.ncc-status { display: inline-block; padding: 2px 9px; border-radius: 3px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap; }
+.ncc-status-ok { background: #d4f4dd; color: #1a5c2e; }
+.ncc-status-attention { background: #fdf0d5; color: #8a5a00; }
+.ncc-status-error { background: #fbdcdc; color: #8a1f1f; }
+.ncc-status-rate_limited, .ncc-status-quota_exhausted { background: #fdf0d5; color: #8a5a00; }
+.ncc-status-not_configured, .ncc-status-unknown { background: #eee; color: #555; }
+.ncc-status-running { background: #d8e6fb; color: #1a3d7c; }
+
+/* Hero / empty-state component — used for the disconnected onboarding CTA and every
+   "nothing here yet" page instead of a single bare sentence (§7 of the governing brief). */
+.ncc-hero { background: linear-gradient(135deg,#f3f6fb 0%,#fff 100%); border: 1px solid #dbe4f3; border-radius: 10px; padding: 32px; margin: 16px 0 24px; }
+.ncc-hero h2 { margin-top: 0; font-size: 20px; }
+.ncc-hero p { max-width: 640px; color: #3c434a; }
+.ncc-empty { background: #fbfbfc; border: 1px dashed #c3c4c7; border-radius: 8px; padding: 28px; margin: 16px 0; text-align: left; max-width: 640px; }
+.ncc-empty h3 { margin-top: 0; font-size: 15px; }
+.ncc-empty p { color: #50575e; margin-bottom: 16px; }
+
+.ncc-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+.ncc-setup-steps { list-style: none; margin: 20px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.ncc-setup-step { border: 1px solid #dcdcde; border-radius: 8px; padding: 14px 16px; background: #fff; }
+.ncc-setup-step.ncc-step-done { border-color: #b8e6c4; background: #f6fdf8; }
+.ncc-setup-step h4 { margin: 0 0 4px; font-size: 13px; }
+.ncc-setup-step p { margin: 0; color: #50575e; font-size: 12.5px; }
+
+.ncc-pagination { margin-top: 12px; }
+
+/* Field-Test Issue #5 — Overview redesign primitives. Additive only: every class name
+   above this point is unchanged (existing tests/markup keep working); everything below
+   is new, scoped, and reused across Overview\'s status strip, setup-progress card, and
+   the calmer per-section summary rows that replace the old repeated-badge tables. */
+
+.ncc-status-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; background: #fff; border: 1px solid #dcdcde; border-radius: 8px; padding: 14px 18px; margin: 4px 0 20px; }
+.ncc-status-strip .ncc-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.ncc-pill-connected { background: #d4f4dd; color: #1a5c2e; }
+.ncc-pill-disconnected { background: #eee; color: #555; }
+.ncc-pill-attention { background: #fdf0d5; color: #8a5a00; }
+.ncc-pill-error { background: #fbdcdc; color: #8a1f1f; }
+.ncc-status-strip .ncc-strip-sep { color: #c3c4c7; }
+.ncc-status-strip .ncc-strip-detail { color: #50575e; font-size: 13px; }
+.ncc-status-strip .ncc-strip-link { margin-left: auto; }
+
+.ncc-progress-card { background: #f3f6fb; border: 1px solid #dbe4f3; border-radius: 8px; padding: 18px 22px; margin: 0 0 20px; }
+.ncc-progress-card .ncc-progress-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.ncc-progress-card h2 { margin: 0; font-size: 15px; }
+.ncc-progress-card .ncc-progress-count { color: #50575e; font-size: 13px; }
+.ncc-progress-bar { height: 6px; border-radius: 999px; background: #dbe4f3; overflow: hidden; margin: 10px 0 12px; }
+.ncc-progress-bar span { display: block; height: 100%; background: #2451b5; border-radius: 999px; }
+.ncc-progress-card p.ncc-progress-next { margin: 0 0 12px; color: #3c434a; }
+
+.ncc-section-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #757575; margin: 28px 0 10px; }
+.ncc-section-title:first-of-type { margin-top: 8px; }
+
+/* A calm summary card: one status line, optional supporting detail, no repeated badges. */
+.ncc-summary-card { background: #fff; border: 1px solid #dcdcde; border-radius: 8px; padding: 16px 20px; box-sizing: border-box; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
+.ncc-summary-card h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #50575e; }
+.ncc-summary-card .ncc-summary-main { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #1d2327; margin-bottom: 4px; }
+.ncc-summary-card .ncc-summary-detail { color: #50575e; font-size: 13px; margin: 0 0 4px; }
+.ncc-summary-card .ncc-summary-detail:last-child { margin-bottom: 0; }
+.ncc-summary-card a.ncc-summary-link { font-size: 13px; }
+.ncc-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 0 0 8px; }
+
+.ncc-attention-list { list-style: none; margin: 0 0 20px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ncc-attention-item { display: flex; align-items: flex-start; gap: 10px; background: #fef8ee; border: 1px solid #f0ddb8; border-radius: 8px; padding: 12px 16px; }
+.ncc-attention-item.ncc-attention-high { background: #fbeaea; border-color: #f0c6c6; }
+.ncc-attention-item .ncc-attention-text { flex: 1; font-size: 13.5px; color: #3c434a; }
+.ncc-attention-item .ncc-attention-text strong { display: block; margin-bottom: 2px; color: #1d2327; }
+
+/* A governing notice for a whole page (e.g. the Rights Evidence "technical, not legal" disclaimer) — distinct from a per-row attention item. */
+.ncc-callout { background: #f6f7f7; border-left: 4px solid #787c82; border-radius: 0 6px 6px 0; padding: 12px 18px; margin: 0 0 20px; max-width: 760px; }
+.ncc-callout p { margin: 0; color: #3c434a; font-size: 13.5px; }
+
+@media (max-width: 782px) {
+	.ncc-card { flex-basis: 100%; }
+	.ncc-status-table th { width: auto; white-space: normal; }
+	.ncc-status-strip { flex-direction: column; align-items: flex-start; }
+	.ncc-status-strip .ncc-strip-link { margin-left: 0; }
+	.ncc-summary-grid { grid-template-columns: 1fr; }
+}
+.ncc-setup-steps-plain { list-style: decimal; padding-left: 20px; display: block; }
