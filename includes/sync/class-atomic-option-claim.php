@@ -70,6 +70,24 @@ final class Atomic_Option_Claim {
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->suppress_errors( $previous_suppress );
 
+		// 1.2.0 fix (found in the WordPress Playground journey test): the INSERT bypasses the options API, so a get_option() miss earlier in
+		// this request (or, with a persistent object cache, in ANY earlier request) left the name in core's 'notoptions' cache and get_option()
+		// kept returning "missing". Sync_Lock::renew() then reported the lock as lost and the sync stopped. Forget both cache entries so the
+		// next get_option() reads the real row, whichever caller won.
+		self::forget_cached( $option_name );
+
 		return false !== $result && 0 !== $result;
+	}
+
+	private static function forget_cached( $option_name ) {
+		if ( ! function_exists( 'wp_cache_get' ) ) {
+			return;
+		}
+		$notoptions = wp_cache_get( 'notoptions', 'options' );
+		if ( is_array( $notoptions ) && isset( $notoptions[ $option_name ] ) ) {
+			unset( $notoptions[ $option_name ] );
+			wp_cache_set( 'notoptions', $notoptions, 'options' );
+		}
+		wp_cache_delete( $option_name, 'options' );
 	}
 }

@@ -62,6 +62,9 @@ final class Uninstaller {
 			Subscription_Snapshot::OPTION_NAME,
 			Sync_Cursor_Store::OPTION_NAME,
 			Sync_Lock::OPTION_NAME,
+			\NewsCentralConnector\Sync\Held_Article_Store::OPTION_NAME,
+			\NewsCentralConnector\Sync\Deleted_Article_Store::OPTION_NAME,
+			\NewsCentralConnector\Sync\Content_Withdrawal_Processor::OPTION_NAME, // FC-F-043 withdrawal cursor
 			Media_Settings::OPTION_NAME,
 			Publishing_Settings::OPTION_NAME,
 			Sync_Settings::OPTION_NAME,

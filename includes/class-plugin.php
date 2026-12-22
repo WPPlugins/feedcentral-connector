@@ -73,10 +73,15 @@ final class Plugin {
 		add_action(
 			Sync_Controller::CRON_HOOK,
 			function () use ( $settings, $credential_store, $transport, $mapping_store ) {
+				// 1.2.0 — an in-place update from 1.1.2 gets its data upgrade before the first sync materializes anything.
+				\NewsCentralConnector\Lifecycle\Upgrader::maybe_upgrade();
 				( new Sync_Controller( $settings, $credential_store, $transport, $mapping_store ) )
 					->run( Sync_Controller::TRIGGER_CRON );
 			}
 		);
+
+		// A post the site owner trashes/deletes must never be silently recreated by a later sync (any context: wp-admin, WP-CLI, other plugins).
+		( new \NewsCentralConnector\Sync\Deleted_Article_Hooks() )->register_hooks();
 
 		// SEO-C §"prefer runtime detection" — a genuine no-op when Yoast/Rank Math/AIOSEO/SEOPress
 		// is inactive, registered UNCONDITIONALLY (the same reasoning as the cron hook above: each
@@ -97,6 +102,8 @@ final class Plugin {
 		// deliberately unused outside the Post-creation path; only the admin CONFIGURATION
 		// surface (including the manual "Sync now" trigger) is wired here.
 		if ( is_admin() ) {
+			// 1.2.0 — see Lifecycle\Upgrader: a plugin update fires no activation hook, so the data upgrade runs on the next admin load.
+			add_action( 'admin_init', array( 'NewsCentralConnector\\Lifecycle\\Upgrader', 'maybe_upgrade' ) );
 			$admin_controller = new Admin_Controller( $settings, $credential_store, $transport, $mapping_store );
 			$admin_controller->register_hooks();
 		}

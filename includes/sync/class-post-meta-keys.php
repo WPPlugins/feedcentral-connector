@@ -65,6 +65,9 @@ final class Post_Meta_Keys {
 	/** W17 — Central's `generatedVersion` when CONTENT_MODE is 'ai'; empty string when the content is source/canonical. */
 	const GENERATED_VERSION = '_news_central_connector_generated_version';
 
+	/** FC-F-043 — ISO 8601 time this plugin moved the post to the Trash because Central withdrew the licensed content it was derived from (Content_Withdrawal_Processor). Audit only. */
+	const RIGHTS_WITHDRAWN_AT = '_news_central_connector_rights_withdrawn_at';
+
 	/**
 	 * Complete WordPress Article wave — a JSON array of `post_tag` term IDs this plugin itself
 	 * last assigned to this Post (mirrors Media_Meta_Keys::POST_THUMBNAIL_OWNER's own "ownership"
@@ -93,4 +96,12 @@ final class Post_Meta_Keys {
 
 	/** Automatic SEO Pipeline wave — the description sibling of SEO_TITLE_SUGGESTION; see its own doc comment for the full reasoning. */
 	const SEO_DESCRIPTION_SUGGESTION = '_news_central_connector_seo_description_suggestion';
+
+	/**
+	 * FC-F-080 (1.2.0) — the licence-required credit Central sent with this item (`attribution`), as sanitized JSON
+	 * (text, sourceName, sourceUrl, licenceName, licenceUrl, modified). Present only for items whose source licence requires
+	 * a credit; refreshed on every sync and deleted when Central no longer sends one. The same credit is rendered as the
+	 * last paragraph of post_content (class "feedcentral-attribution").
+	 */
+	const ATTRIBUTION = '_news_central_connector_attribution';
 }

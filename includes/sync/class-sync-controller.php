@@ -18,6 +18,7 @@ use NewsCentralConnector\Config\Credential_Store;
 use NewsCentralConnector\Config\Settings;
 use NewsCentralConnector\Diagnostics\Logger;
 use NewsCentralConnector\Mapping\Category_Mapping_Store;
+use NewsCentralConnector\Mapping\Mapping_Resolver;
 use NewsCentralConnector\Media\Media_Materializer;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -71,6 +72,15 @@ final class Sync_Controller {
 	/** @var Sync_Settings Content Sync wave — the Site's configured max-new-articles-per-run budget. */
 	private $sync_settings;
 
+	/** @var Held_Article_Store Articles delivered but parked because their topic has no WordPress category mapping yet. */
+	private $held;
+
+	/** @var Content_Withdrawal_Processor FC-F-043 — removes posts whose licensed source content Central withdrew (see that class). */
+	private $withdrawals;
+
+	/** How many distinct feed pages one run may re-read to recover parked articles (bounds the extra, metered feed reads). */
+	const MAX_RECOVERY_READS = 3;
+
 	public function __construct(
 		Settings $settings,
 		Credential_Store $credential_store,
@@ -81,7 +91,9 @@ final class Sync_Controller {
 		?Article_Materializer $materializer = null,
 		?Media_Materializer $media_materializer = null,
 		?Sync_Settings $sync_settings = null,
-		?Tag_Materializer $tag_materializer = null
+		?Tag_Materializer $tag_materializer = null,
+		?Held_Article_Store $held = null,
+		?Content_Withdrawal_Processor $withdrawals = null
 	) {
 		$this->settings           = $settings;
 		$this->credential_store   = $credential_store;
@@ -93,6 +105,8 @@ final class Sync_Controller {
 		$this->media_materializer = $media_materializer ?: new Media_Materializer();
 		$this->sync_settings      = $sync_settings ?: new Sync_Settings();
 		$this->tag_materializer   = $tag_materializer ?: new Tag_Materializer();
+		$this->held               = $held ?: new Held_Article_Store();
+		$this->withdrawals        = $withdrawals ?: new Content_Withdrawal_Processor();
 	}
 
 	/**
@@ -177,11 +191,29 @@ final class Sync_Controller {
 	private function run_locked_unsafe( $base_url, $credential, $now, array &$totals, $token ) {
 		$client = new Central_Client( $this->transport, $base_url, $credential );
 
+		// FC-F-043 — FIRST, before any new content: remove posts whose licensed source content Central has withdrawn (rights ended). Independent of
+		// the feed (its own cursor; never charged); an older Central without the list, or any error, changes nothing and the feed sync below runs
+		// exactly as before.
+		$lock      = $this->lock;
+		$withdrawn = $this->withdrawals->process(
+			$client,
+			$now,
+			function () use ( $lock, $token ) {
+				return $lock->renew( $token, self::LOCK_TTL_SECONDS );
+			}
+		);
+		if ( $withdrawn['trashed'] > 0 ) {
+			$totals['withdrawn'] = $withdrawn['trashed'];
+		}
+		if ( $withdrawn['failed'] > 0 ) {
+			$totals['withdrawal_failed'] = $withdrawn['failed'];
+		}
+
 		$taxonomy_result = $client->taxonomy();
 		if ( Central_Result::TAXONOMY_LOADED !== $taxonomy_result->outcome() ) {
 			return $this->finish(
 				Sync_Cursor_Store::OUTCOME_CENTRAL_ERROR,
-				$this->central_error_summary( $taxonomy_result ), $this->empty_counts(), $now
+				$this->central_error_summary( $taxonomy_result ), $totals, $now, $taxonomy_result->outcome()
 			);
 		}
 
@@ -200,7 +232,17 @@ final class Sync_Controller {
 		// each CREATED outcome comes back; never affects updates to already-materialized articles.
 		$remaining_new_article_budget = $this->sync_settings->max_new_articles_per_run();
 
+		// Articles parked earlier because their topic had no category mapping: now that the mappings are known, publish the ones that have become mappable.
+		if ( ! $this->recover_held( $client, $parent_by_key, $mappings, $now, $totals, $remaining_new_article_budget, $token ) ) {
+			return $this->finish(
+				Sync_Cursor_Store::OUTCOME_LOCK_LOST,
+				'This run no longer holds exclusive ownership of the sync lock and stopped safely.',
+				$totals, $now
+			);
+		}
+
 		for ( $page_index = 0; $page_index < self::MAX_PAGES_PER_RUN; $page_index++ ) {
+			$page_cursor = $cursor; // the cursor this page is requested with: the replay point for any article parked from it.
 			$feed_result = $client->feed( $cursor, self::PAGE_SIZE );
 
 			// §26/§27/§28/§29 — every one of these (401/403 scope/403 entitlement/403 quota/
@@ -209,7 +251,7 @@ final class Sync_Controller {
 			if ( Central_Result::FEED_LOADED !== $feed_result->outcome() ) {
 				return $this->finish(
 					Sync_Cursor_Store::OUTCOME_CENTRAL_ERROR,
-					$this->central_error_summary( $feed_result ), $totals, $now
+					$this->central_error_summary( $feed_result ), $totals, $now, $feed_result->outcome()
 				);
 			}
 
@@ -236,6 +278,13 @@ final class Sync_Controller {
 				}
 
 				$result = $this->materializer->materialize( $item, $parent_by_key, $mappings, $now, $remaining_new_article_budget );
+				// An article whose topic has no usable category mapping must not stall every article behind it: park it (recoverable once mapped) and move on.
+				// If the parking lot is full, fall through to the old safe behaviour (the page fails and the cursor holds) - nothing is ever dropped.
+				if ( Article_Materializer::OUTCOME_FAILED === $result['outcome'] && 'no_mapping' === $result['reason']
+					&& $this->held->add( (string) $item['articleId'], $item['categoryKeys'], $page_cursor, $now ) ) {
+					$totals['held_unmapped']++;
+					continue;
+				}
 				if ( Article_Materializer::OUTCOME_FAILED === $result['outcome'] ) {
 					$page_failed = true;
 					$totals['failed']++;
@@ -285,10 +334,21 @@ final class Sync_Controller {
 
 			// The ENTIRE page reached a durable terminal state for every entry — only now is it
 			// safe to advance (§7/§30).
-			$cursor = $page['nextCursor'];
+			$previous_cursor = $cursor;
+			$cursor          = $page['nextCursor'];
 			$this->cursor_store->record_success( $cursor, $totals, $now );
 
 			if ( ! $page['hasMore'] ) {
+				return array( 'outcome' => Sync_Cursor_Store::OUTCOME_SUCCESS, 'summary' => null, 'counts' => $totals );
+			}
+
+			// The delivery allowance is used up: Central trimmed this page and re-reading cannot return more until it renews. Stop instead of spending the
+			// rest of the page budget on identical, metered reads. (Older servers do not send the flag; the no-progress check below covers them.)
+			if ( ! empty( $page['deliveryPaused'] ) ) {
+				$totals['allowance_paused'] = 1;
+				return array( 'outcome' => Sync_Cursor_Store::OUTCOME_SUCCESS, 'summary' => null, 'counts' => $totals );
+			}
+			if ( empty( $items ) && $cursor === $previous_cursor ) {
 				return array( 'outcome' => Sync_Cursor_Store::OUTCOME_SUCCESS, 'summary' => null, 'counts' => $totals );
 			}
 		}
@@ -296,6 +356,92 @@ final class Sync_Controller {
 		// §21 — page budget for this run exhausted; not a failure. Continuation happens on a
 		// later run (manual or cron) starting from the cursor already persisted above.
 		return array( 'outcome' => Sync_Cursor_Store::OUTCOME_SUCCESS, 'summary' => null, 'counts' => $totals );
+	}
+
+	/**
+	 * Re-reads the feed page each parked article arrived on and publishes the ones whose topic is now mapped. Touches ONLY the parked article ids (never the
+	 * neighbours on the page), never moves the main cursor, and removes an article from the parking lot only after it reached a durable outcome - so it is safe
+	 * across retries, restarts and concurrent syncs (the sync lock covers the whole run, and publishing is idempotent). Quota: Central charged the article when
+	 * it first delivered it; a re-read returns it as already covered, so recovery never charges twice. An article that is no longer in its page (aged out of the
+	 * delivery window, no longer entitled) is dropped from the parking lot: the normal age/entitlement rules win.
+	 *
+	 * @return bool false only if this run lost the sync lock.
+	 */
+	private function recover_held( Central_Client $client, array $parent_by_key, array $mappings, $now, array &$totals, &$remaining_new_article_budget, $token ) {
+		$held = $this->held->all();
+		if ( empty( $held ) ) {
+			return true;
+		}
+
+		$groups = array();
+		foreach ( $held as $article_id => $row ) {
+			if ( $this->is_mapped( $row['keys'], $parent_by_key, $mappings ) ) {
+				$groups[ null === $row['cursor'] ? '' : $row['cursor'] ][] = (string) $article_id;
+			}
+		}
+
+		$reads = 0;
+		foreach ( $groups as $cursor_key => $ids ) {
+			if ( $reads >= self::MAX_RECOVERY_READS ) {
+				break; // the rest are recovered by the next run.
+			}
+			if ( ! $this->lock->renew( $token, self::LOCK_TTL_SECONDS ) ) {
+				return false;
+			}
+			++$reads;
+			$result = $client->feed( '' === $cursor_key ? null : (string) $cursor_key, self::PAGE_SIZE );
+			if ( Central_Result::FEED_LOADED !== $result->outcome() ) {
+				return true; // the main loop below meets the same condition and reports it.
+			}
+
+			$by_id = array();
+			foreach ( $result->feed_page()['items'] as $item ) {
+				$by_id[ (string) $item['articleId'] ] = $item;
+			}
+
+			$finished = array();
+			foreach ( $ids as $article_id ) {
+				if ( ! isset( $by_id[ $article_id ] ) ) {
+					$finished[] = $article_id;
+					$totals['held_dropped'] = ( $totals['held_dropped'] ?? 0 ) + 1;
+					continue;
+				}
+				if ( ! $this->lock->renew( $token, self::LOCK_TTL_SECONDS ) ) {
+					$this->held->remove( $finished );
+					return false;
+				}
+				$item   = $by_id[ $article_id ];
+				$result_item = $this->materializer->materialize( $item, $parent_by_key, $mappings, $now, $remaining_new_article_budget );
+				if ( Article_Materializer::OUTCOME_FAILED === $result_item['outcome'] ) {
+					continue; // still not publishable (e.g. per-run cap reached): stays parked for the next run.
+				}
+				if ( Article_Materializer::OUTCOME_CREATED === $result_item['outcome'] && null !== $remaining_new_article_budget ) {
+					--$remaining_new_article_budget;
+				}
+				$totals[ $this->count_bucket( $result_item['outcome'] ) ]++;
+				$totals['held_released'] = ( $totals['held_released'] ?? 0 ) + 1;
+				if ( null !== $result_item['post_id'] ) {
+					$this->media_materializer->materialize( $result_item['post_id'], $item );
+					$this->tag_materializer->materialize( $result_item['post_id'], $item );
+				}
+				$finished[] = $article_id;
+			}
+			$this->held->remove( $finished );
+		}
+
+		return true;
+	}
+
+	/** @param string[] $keys */
+	private function is_mapped( array $keys, array $parent_by_key, array $mappings ) {
+		foreach ( $keys as $key ) {
+			foreach ( Mapping_Resolver::resolve( $key, $parent_by_key, $mappings ) as $term_id ) {
+				if ( null !== get_category( (int) $term_id ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	private function count_bucket( $materializer_outcome ) {
@@ -316,27 +462,35 @@ final class Sync_Controller {
 			case Central_Result::UNAUTHENTICATED:
 				return 'FeedCentral rejected the configured credential (invalid or revoked). Reconnect FeedCentral from the plugin\'s Setup or Settings page to resume syncing.';
 			case Central_Result::SCOPE_DENIED:
-				return 'The configured credential is missing the feed.read scope.';
+				return 'The configured credential is missing the feed.read scope. Reconnect FeedCentral from the plugin\'s Setup page to get a WordPress Connector key.';
+			case Central_Result::WRONG_AUDIENCE:
+				return 'The configured credential is not a WordPress Connector key. Reconnect FeedCentral from the plugin\'s Setup page to get the correct key.';
 			case Central_Result::CAPABILITY_NOT_ENTITLED:
-				return 'This Site is not entitled to read the article feed.';
+				return 'No articles were delivered: this Site has no active FeedCentral plan or Evaluation Trial that includes news delivery. Choose a plan for this Site in the FeedCentral Portal (Plans & Billing); syncing resumes automatically.';
 			case Central_Result::QUOTA_EXHAUSTED:
-				return 'The usage quota for the article feed has been reached for the current period.';
+				return 'This Site has used its article allowance for the current period. Nothing was lost: syncing resumes automatically when the allowance resets, or upgrade the plan in the FeedCentral Portal.';
 			case Central_Result::RATE_LIMITED:
 				$retry = $result->retry_after_seconds();
 				return 'FeedCentral rate limit exceeded.' . ( null !== $retry ? " Retry after {$retry}s." : '' );
 			case Central_Result::UNAVAILABLE:
-				return 'FeedCentral could not be reached (network/timeout).';
+				return 'The connection to FeedCentral was lost (network error or timeout). Nothing was changed; the next sync retries automatically. If this persists, check that your host allows outbound HTTPS requests to the FeedCentral API.';
+			case Central_Result::UNEXPECTED_STATUS:
+				$status = (int) $result->http_status();
+				if ( $status >= 500 ) {
+					return sprintf( 'FeedCentral is temporarily unavailable (HTTP %d). Nothing was changed and no articles were lost; the next sync retries automatically. If this keeps happening, check status.feedcentral.io or contact FeedCentral support.', $status );
+				}
+				return sprintf( 'FeedCentral returned an unexpected response (HTTP %d). Nothing was changed; if this repeats, contact FeedCentral support.', $status );
 			default:
 				return 'FeedCentral returned an unexpected response (' . $result->outcome() . ').';
 		}
 	}
 
 	private function empty_counts() {
-		return array( 'received' => 0, 'created' => 0, 'updated' => 0, 'unchanged' => 0, 'conflict' => 0, 'failed' => 0, 'rate_limited' => 0, 'pages' => 0 );
+		return array( 'received' => 0, 'created' => 0, 'updated' => 0, 'unchanged' => 0, 'conflict' => 0, 'failed' => 0, 'rate_limited' => 0, 'pages' => 0, 'held_unmapped' => 0 );
 	}
 
-	private function finish( $outcome, $summary, array $counts, $now ) {
-		$this->cursor_store->record_failure( $outcome, (string) $summary, $counts, $now );
+	private function finish( $outcome, $summary, array $counts, $now, $reason = null ) {
+		$this->cursor_store->record_failure( $outcome, (string) $summary, $counts, $now, $reason );
 		return array( 'outcome' => $outcome, 'summary' => $summary, 'counts' => $counts );
 	}
 }

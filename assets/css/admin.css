@@ -110,3 +110,8 @@
 	.ncc-summary-grid { grid-template-columns: 1fr; }
 }
 .ncc-setup-steps-plain { list-style: decimal; padding-left: 20px; display: block; }
+.ncc-checklist { list-style: decimal; padding-left: 20px; margin: 8px 0; }
+.ncc-checklist-item { margin: 0 0 10px; }
+.ncc-checklist-hint { color: #50575e; display: inline-block; margin-top: 2px; max-width: 760px; }
+.ncc-checklist-done strong { color: #50575e; }
+.ncc-guidance { max-width: 760px; }

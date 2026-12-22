@@ -35,6 +35,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class Admin_Controller {
 
+	/** FC-I-279 "Finish connecting" form (Setup > Connect). */
+	const OAUTH_FINISH_ACTION       = 'news_central_connector_setup_oauth_finish';
+	const OAUTH_FINISH_NONCE_ACTION = 'news_central_connector_setup_oauth_finish';
+	const OAUTH_FINISH_NONCE_FIELD  = '_ncc_finish_nonce';
+
 	/** @var Settings_Controller */
 	private $settings_controller;
 
@@ -141,6 +146,7 @@ final class Admin_Controller {
 		add_action( 'admin_post_news_central_connector_setup_first_sync', array( $this, 'handle_setup_first_sync' ) );
 		add_action( 'admin_post_news_central_connector_setup_oauth_start', array( $this, 'handle_setup_oauth_start' ) );
 		add_action( 'admin_post_news_central_connector_setup_oauth_callback', array( $this, 'handle_setup_oauth_callback' ) );
+		add_action( 'admin_post_' . self::OAUTH_FINISH_ACTION, array( $this, 'handle_setup_oauth_finish' ) );
 	}
 
 	/**
@@ -350,13 +356,7 @@ final class Admin_Controller {
 
 		$state    = $this->connect_state->generate();
 		$callback = admin_url( 'admin-post.php?action=news_central_connector_setup_oauth_callback' );
-		$url      = Portal_Connect_Client::PORTAL_CONNECT_URL . '?' . http_build_query(
-			array(
-				'site_url' => home_url( '/' ),
-				'callback' => $callback,
-				'state'    => $state,
-			)
-		);
+		$url      = Portal_Connect_Client::PORTAL_CONNECT_URL . '?' . http_build_query( self::oauth_start_query( home_url( '/' ), site_url( '/' ), $callback, $state, $this->connect_state->challenge() ) );
 
 		// The destination is the fixed Portal constant above, never user input; allow exactly its host for this one request so wp_safe_redirect() can be used.
 		$portal_host = wp_parse_url( Portal_Connect_Client::PORTAL_CONNECT_URL, PHP_URL_HOST );
@@ -380,7 +380,7 @@ final class Admin_Controller {
 	 * single request, stands in for the form's own nonce field — no second save path).
 	 */
 	public function handle_setup_oauth_callback() {
-		// This request's URL carries the one-time connection code: never let a browser, proxy or CDN cache the response, and send no Referer onward.
+		// An older Portal puts the one-time connection code in this URL: never let a browser, proxy or CDN cache the response, and send no Referer onward.
 		nocache_headers();
 		if ( ! headers_sent() ) {
 			header( 'Referrer-Policy: no-referrer' );
@@ -391,23 +391,77 @@ final class Admin_Controller {
 			return;
 		}
 
-		// `code` IS the one-time authorization code; `state` (verified below) is this flow's CSRF protection.
-		$code  = Request_Input::query_text( 'code' );
-		$state = Request_Input::query_text( 'state' );
+		// `state` (verified below) is this flow's CSRF protection. FC-I-279: the current Portal sends ONLY `state` back; the plugin then
+		// redeems the verifier it generated itself. An older Portal still sends `code`, which is redeemed exactly as before.
+		$code = self::callback_code( Request_Input::query_text( 'code' ), $this->connect_state->consume( Request_Input::query_text( 'state' ) ) );
 
-		if ( '' === $code || ! $this->connect_state->verify_and_consume( $state ) ) {
+		if ( '' === $code ) {
 			$this->redirect_to_setup( false, Setup_State::STEP_CONNECT, 'connect_state_invalid' );
 			return;
 		}
 
+		$this->redeem_and_save( $code );
+	}
+
+	/**
+	 * FC-I-279 "Finish connecting" — for a customer whose browser could not come back to the callback (for example a WordPress Address on
+	 * another domain, or a closed tab): redeems the verifier of the attempt still in flight over this plugin's own HTTPS call. POST, nonce
+	 * and capability gated. Nothing secret is read from the request. When the Portal has not been authorized yet (not found) the attempt is
+	 * kept so the customer can authorize and press the button again within its lifetime.
+	 */
+	public function handle_setup_oauth_finish() {
+		// Request_Input::post() checks the capability and the nonce and returns an empty array when either fails.
+		if ( array() === Request_Input::post( self::OAUTH_FINISH_NONCE_FIELD, self::OAUTH_FINISH_NONCE_ACTION ) ) {
+			$this->redirect_to_setup( false, Setup_State::STEP_CONNECT, 'unauthorized' );
+			return;
+		}
+
+		$verifier = $this->connect_state->pending_verifier();
+		if ( '' === $verifier ) {
+			$this->redirect_to_setup( false, Setup_State::STEP_CONNECT, 'connect_no_pending_attempt' );
+			return;
+		}
+
+		$this->redeem_and_save( $verifier, true );
+	}
+
+	/** FC-I-279 — the value to redeem: the Portal's `code` when an older Portal sent one, otherwise this attempt's own verifier; '' when the state did not verify. */
+	public static function callback_code( $presented_code, $consumed_verifier ) {
+		if ( null === $consumed_verifier ) {
+			return '';
+		}
+		return '' !== (string) $presented_code ? (string) $presented_code : (string) $consumed_verifier;
+	}
+
+	/** FC-I-279 — the Portal query: both WordPress URLs (Site Address and WordPress Address) and, when available, the S256 challenge. */
+	public static function oauth_start_query( $home_url, $wordpress_url, $callback, $state, $challenge ) {
+		$query = array(
+			'site_url' => $home_url,
+			'wp_url'   => $wordpress_url,
+			'callback' => $callback,
+			'state'    => $state,
+		);
+		if ( '' !== (string) $challenge ) {
+			$query['code_challenge']        = $challenge;
+			$query['code_challenge_method'] = 'S256';
+		}
+		return $query;
+	}
+
+	private function redeem_and_save( $code, $keep_attempt_when_not_found = false ) {
 		$client = new Portal_Connect_Client( $this->transport, $this->settings->effective_base_url() );
 		$result = $client->redeem( $code );
 
 		if ( ! $result->is_success() ) {
-			$this->redirect_to_setup( false, Setup_State::STEP_CONNECT, 'connect_' . $result->outcome() );
+			$not_yet_authorized = $keep_attempt_when_not_found && 'not_found' === $result->outcome();
+			if ( $keep_attempt_when_not_found && ! $not_yet_authorized && 'unavailable' !== $result->outcome() ) {
+				$this->connect_state->clear();
+			}
+			$this->redirect_to_setup( false, Setup_State::STEP_CONNECT, $not_yet_authorized ? 'connect_not_authorized_yet' : 'connect_' . $result->outcome() );
 			return;
 		}
 
+		$this->connect_state->clear();
 		$save_result = $this->setup_controller->handle_connect( $this->oauth_callback_save_payload( $result->credential() ) );
 
 		$this->redirect_to_setup( $save_result->is_success(), Setup_State::STEP_CONNECT, $save_result->is_success() ? 'connected' : $save_result->outcome() );

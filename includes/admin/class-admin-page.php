@@ -336,8 +336,18 @@ final class Admin_Page {
 			);
 		}
 
-		$state = $this->cursor_store->state();
-		if ( in_array( $state['last_outcome'], array( Sync_Cursor_Store::OUTCOME_PARTIAL_FAILURE, Sync_Cursor_Store::OUTCOME_CONTRACT_ERROR, Sync_Cursor_Store::OUTCOME_CENTRAL_ERROR ), true ) ) {
+		$state    = $this->cursor_store->state();
+		$guidance = self::last_sync_guidance( $state );
+		if ( null !== $guidance && ! empty( $guidance['actions'] ) ) {
+			// 1.2.0 — a classified refusal (not entitled, quota, revoked key, connection lost...) says what to do, not only "see Publishing".
+			$items[] = array(
+				'title'  => __( 'The last sync could not complete', 'feedcentral-connector' ),
+				'detail' => ' — ' . $guidance['text'],
+				'url'    => $guidance['actions'][0]['url'],
+				'action' => $guidance['actions'][0]['label'],
+				'high'   => true,
+			);
+		} elseif ( in_array( $state['last_outcome'], array( Sync_Cursor_Store::OUTCOME_PARTIAL_FAILURE, Sync_Cursor_Store::OUTCOME_CONTRACT_ERROR, Sync_Cursor_Store::OUTCOME_CENTRAL_ERROR ), true ) ) {
 			$items[] = array(
 				'title'  => __( 'The last sync had a problem', 'feedcentral-connector' ),
 				'detail' => ' — ' . __( 'see Publishing for details.', 'feedcentral-connector' ),
@@ -356,6 +366,25 @@ final class Admin_Page {
 				'url'    => self::page_url( self::SYNC_SLUG ),
 				'action' => __( 'Open Publishing', 'feedcentral-connector' ),
 				'high'   => false,
+			);
+		}
+
+		$held = $this->held_articles_summary();
+		if ( $held['articles'] > 0 ) {
+			$items[] = array(
+				'title'  => sprintf(
+					/* translators: %d: number of articles waiting for a category mapping */
+					_n( '%d article is waiting for a WordPress category', '%d articles are waiting for a WordPress category', $held['articles'], 'feedcentral-connector' ),
+					$held['articles']
+				),
+				'detail' => ' — ' . sprintf(
+					/* translators: %s: comma-separated topic names that still need a category */
+					__( 'map %s under News Selection and they publish automatically on the next sync.', 'feedcentral-connector' ),
+					implode( ', ', $held['topics'] )
+				),
+				'url'    => self::page_url( self::SUBSCRIPTIONS_SLUG ),
+				'action' => __( 'Map categories', 'feedcentral-connector' ),
+				'high'   => true,
 			);
 		}
 
@@ -386,6 +415,42 @@ final class Admin_Page {
 		}
 
 		return $items;
+	}
+
+	/**
+	 * Articles FeedCentral delivered that are parked only because their topic has no usable WordPress category yet (see Held_Article_Store).
+	 *
+	 * @return array{articles:int,topics:string[]} topic labels, each with its article count, e.g. "Technology (3)".
+	 */
+	private function held_articles_summary() {
+		$store  = new \NewsCentralConnector\Sync\Held_Article_Store();
+		$total  = $store->count();
+		$topics = array();
+		foreach ( $store->counts_by_key() as $key => $count ) {
+			$topics[] = sprintf( '%s (%d)', ucwords( str_replace( array( '-', '_' ), ' ', (string) $key ) ), (int) $count );
+		}
+		return array( 'articles' => $total, 'topics' => $topics );
+	}
+
+	/** Actionable warning shown on the Publishing page (and echoed by the Overview attention list). Escaped output only. */
+	private function render_held_articles_notice() {
+		$held = $this->held_articles_summary();
+		if ( $held['articles'] <= 0 ) {
+			return;
+		}
+		echo '<div class="notice notice-warning inline"><p><strong>' . esc_html(
+			sprintf(
+				/* translators: %d: number of articles waiting for a category mapping */
+				_n( '%d article is waiting for a WordPress category.', '%d articles are waiting for a WordPress category.', $held['articles'], 'feedcentral-connector' ),
+				$held['articles']
+			)
+		) . '</strong> ' . esc_html(
+			sprintf(
+				/* translators: %s: comma-separated topic names that still need a category */
+				__( 'These topics have no WordPress category mapped yet: %s. Other articles are not delayed. Map them and the waiting articles publish automatically on the next sync.', 'feedcentral-connector' ),
+				implode( ', ', $held['topics'] )
+			)
+		) . ' <a href="' . esc_url( self::page_url( self::SUBSCRIPTIONS_SLUG ) ) . '">' . esc_html__( 'Map categories', 'feedcentral-connector' ) . '</a></p></div>';
 	}
 
 	/** @return array{0:int,1:int} [unmapped-subscribed count, broken-mapping count] — same derivation the old Subscriptions card used, now shared by both the attention list and the News summary. */
@@ -628,7 +693,7 @@ final class Admin_Page {
 		$result = $client->trial();
 
 		if ( Central_Result::TRIAL_LOADED !== $result->outcome() ) {
-			self::render_central_error_notice( self::trial_error_text( $result->outcome() ) );
+			self::render_central_error_notice( self::trial_error_text( $result->outcome() ), $result->outcome() );
 			$this->page_footer();
 			return;
 		}
@@ -643,26 +708,21 @@ final class Admin_Page {
 			$registration = $this->settings->last_trial_registration();
 			$registration_outcome = is_array( $registration ) ? $registration['outcome'] : null;
 
-			if ( 'siteAlreadyClaimed' === $registration_outcome ) {
-				self::render_empty_state(
-					__( 'This WordPress installation already used its Evaluation Trial', 'feedcentral-connector' ),
-					__( 'A different FeedCentral account already started a Trial on this exact WordPress installation. This does not affect your ability to connect — you can use a paid FeedCentral Plan on this Site at any time.', 'feedcentral-connector' ),
-					__( 'View plans in Portal', 'feedcentral-connector' ),
-					'https://portal.feedcentral.io/'
-				);
-			} elseif ( 'alreadyUsed' === $registration_outcome ) {
-				self::render_empty_state(
-					__( 'This Site already used its Evaluation Trial', 'feedcentral-connector' ),
-					__( 'Article delivery for this Site is now governed by its assigned FeedCentral Plan. A Trial is never granted twice for the same Site — you can use a paid Plan at any time.', 'feedcentral-connector' ),
-					__( 'Manage plan in Portal', 'feedcentral-connector' ),
-					'https://portal.feedcentral.io/'
-				);
+			// 1.2.0 — every refusal word Central can return (Refusal_Guidance::for_trial_registration()) now has its own explanation and links
+			// straight to the Portal's Plans & Billing page and the public pricing page, instead of the Portal home page.
+			$guidance = Refusal_Guidance::for_trial_registration( $registration_outcome );
+			if ( null !== $guidance ) {
+				echo '<div class="ncc-empty">';
+				echo '<h3>' . esc_html( $guidance['title'] ) . '</h3>';
+				echo '<p>' . esc_html( $guidance['text'] ) . '</p>';
+				Refusal_Guidance::render_actions( $guidance['actions'] );
+				echo '</div>';
 			} else {
 				self::render_empty_state(
 					__( 'This Site is not on an Evaluation Trial', 'feedcentral-connector' ),
-					__( 'Article delivery for this Site is governed by its assigned FeedCentral Plan, not a time-limited Trial.', 'feedcentral-connector' ),
+					__( 'Article delivery for this Site is governed by its assigned FeedCentral Plan, not a time-limited Trial. If no plan is assigned yet, choose one in the Portal.', 'feedcentral-connector' ),
 					__( 'Manage plan in Portal', 'feedcentral-connector' ),
-					'https://portal.feedcentral.io/'
+					Refusal_Guidance::PLANS_URL
 				);
 			}
 			$this->page_footer();
@@ -709,7 +769,7 @@ final class Admin_Page {
 
 		echo '</tbody></table>';
 
-		echo '<p class="ncc-actions"><a class="button button-primary" href="https://portal.feedcentral.io/" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Manage plan in Portal', 'feedcentral-connector' ) . '</a></p>';
+		echo '<p class="ncc-actions"><a class="button button-primary" href="' . esc_url( Refusal_Guidance::PLANS_URL ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Manage plan in Portal', 'feedcentral-connector' ) . '</a> <a class="button" href="' . esc_url( Refusal_Guidance::PRICING_URL ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Compare plans', 'feedcentral-connector' ) . '</a></p>';
 
 		$this->page_footer();
 	}
@@ -827,6 +887,19 @@ final class Admin_Page {
 		}
 	}
 
+	/**
+	 * 1.2.0 — the Refusal_Guidance for the last sync, only when it stopped on a classified Central refusal. A state written by 1.1.2 has no
+	 * reason recorded (null), so it shows no guidance until the next sync records one.
+	 *
+	 * @return array|null
+	 */
+	private static function last_sync_guidance( array $state ) {
+		if ( Sync_Cursor_Store::OUTCOME_CENTRAL_ERROR !== $state['last_outcome'] || empty( $state['last_error_reason'] ) ) {
+			return null;
+		}
+		return Refusal_Guidance::for_central_outcome( $state['last_error_reason'] );
+	}
+
 	private static function overview_sync_status( array $state, $running ) {
 		if ( $running ) {
 			return self::STATUS_RUNNING;
@@ -862,6 +935,9 @@ final class Admin_Page {
 		$base_url          = $this->settings->base_url();
 		$credential_source = $this->credential_store->source();
 		$last_test         = $this->settings->last_connection_test();
+
+		// 1.2.0 — onboarding checklist (local state only, no HTTP call).
+		( new Onboarding_Checklist( $this->settings, $this->credential_store, $this->cursor_store, $this->subscription_snapshot, $this->mapping_store ) )->render();
 
 		echo '<div class="ncc-card ncc-card--wide">';
 		echo '<h2>' . esc_html__( 'FeedCentral Connection', 'feedcentral-connector' ) . '</h2>';
@@ -1055,7 +1131,7 @@ final class Admin_Page {
 		$taxonomy = $client->taxonomy();
 
 		if ( Central_Result::TAXONOMY_LOADED !== $taxonomy->outcome() ) {
-			self::render_central_error_notice( self::central_error_text( $taxonomy->outcome() ) );
+			self::render_central_error_notice( self::central_error_text( $taxonomy->outcome() ), $taxonomy->outcome() );
 			$this->page_footer();
 			return;
 		}
@@ -1341,6 +1417,7 @@ final class Admin_Page {
 		}
 
 		$this->page_header( __( 'Publishing', 'feedcentral-connector' ) );
+		$this->render_held_articles_notice();
 
 		$state   = $this->cursor_store->state();
 		$running = $this->sync_lock->is_locked();
@@ -1365,7 +1442,13 @@ final class Admin_Page {
 
 		if ( ! empty( $state['last_error_summary'] ) ) {
 			echo '<tr><th scope="row">' . esc_html__( 'Last error', 'feedcentral-connector' ) . '</th><td>'
-				. esc_html( $state['last_error_summary'] ) . '</td></tr>';
+				. esc_html( $state['last_error_summary'] );
+			// 1.2.0 — what to do about it, with the matching link (plans, usage, reconnect, troubleshooting).
+			$guidance = self::last_sync_guidance( $state );
+			if ( null !== $guidance ) {
+				Refusal_Guidance::render_actions( $guidance['actions'] );
+			}
+			echo '</td></tr>';
 		}
 
 		if ( null !== $state['last_counts'] ) {
@@ -2373,8 +2456,14 @@ final class Admin_Page {
 	 * every other WordPress admin screen uses, so a Central failure reads as an error everywhere
 	 * in this plugin, not just on the one page that happened to get it right first.
 	 */
-	private static function render_central_error_notice( $text ) {
-		echo '<div class="notice notice-error"><p>' . esc_html( $text ) . '</p></div>';
+	private static function render_central_error_notice( $text, $outcome = null ) {
+		echo '<div class="notice notice-error"><p>' . esc_html( $text ) . '</p>';
+		// 1.2.0 — the next step for this refusal (plans page, usage, reconnect, troubleshooting), when one exists.
+		$guidance = null !== $outcome ? Refusal_Guidance::for_central_outcome( $outcome ) : null;
+		if ( null !== $guidance ) {
+			Refusal_Guidance::render( $guidance );
+		}
+		echo '</div>';
 	}
 
 	private static function render_empty_state( $title, $description, $cta_label = null, $cta_url = null ) {
@@ -2429,7 +2518,12 @@ final class Admin_Page {
 		}
 		echo '<div class="ncc-actions">';
 		echo '<a href="' . esc_url( Setup_Page::page_url() ) . '" class="button button-primary">' . esc_html__( 'Connect FeedCentral', 'feedcentral-connector' ) . '</a>';
-		echo '</div></div>';
+		echo '</div>';
+		// 1.2.0 (FC-I-276 D1) — the owner who registered, waited for the verification e-mail and came back has no other screen telling them this.
+		if ( $show_steps ) {
+			echo '<p class="description">' . esc_html__( 'Already created your FeedCentral account and verified your e-mail? Click Connect FeedCentral again and sign in — the connection request from before has expired, which is normal.', 'feedcentral-connector' ) . ' <a href="' . esc_url( self::page_url( self::SETTINGS_SLUG ) ) . '">' . esc_html__( 'See the setup checklist', 'feedcentral-connector' ) . '</a></p>';
+		}
+		echo '</div>';
 	}
 
 	private function render_credential_field( $source ) {
@@ -2630,6 +2724,12 @@ final class Admin_Page {
 
 		if ( Central_Result::CONNECTED === $last_test['outcome'] ) {
 			echo '<p>' . esc_html__( 'The configured credential is valid and account.read is available.', 'feedcentral-connector' ) . '</p>';
+			return;
+		}
+
+		$guidance = Refusal_Guidance::for_central_outcome( $last_test['outcome'] );
+		if ( null !== $guidance ) {
+			Refusal_Guidance::render( $guidance );
 		}
 	}
 }

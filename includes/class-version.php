@@ -55,13 +55,21 @@ if ( ! defined( 'ABSPATH' ) ) {
  * an in-wizard retry through the same cooldown and lock, and gives each Connect
  * failure its own guidance. No schema/option shape change; `DATA_SCHEMA_VERSION`
  * stays unchanged.
+ *
+ * 1.1.3 was built in the repository but never published. 1.2.0 (FC-F-079, owner approval E,
+ * 2026-12-02) is the consolidated release after the public 1.1.2: the four 1.1.3 fixes, the FC-F-043
+ * content-withdrawal processor (GET /api/v1/content-withdrawals; the backend's
+ * ContentWithdrawalPolicy.MinimumConnectorVersion is 1.2.0, so this release MUST carry it), the
+ * one-click connect compatibility work, actionable refusal messages with Plans/troubleshooting links,
+ * the onboarding checklist and the upgrade routine. DATA_SCHEMA_VERSION 1 -> 2: Lifecycle\Upgrader
+ * records posts trashed under 1.1.2.
  */
 final class Version {
 
-	const PLUGIN_VERSION = '1.1.2';
+	const PLUGIN_VERSION = '1.2.0';
 
-	/** Bumped only when a future wave introduces an actual upgrade routine to run against it. */
-	const DATA_SCHEMA_VERSION = 1;
+	/** Bumped only when a future wave introduces an actual upgrade routine to run against it (see Lifecycle\Upgrader). */
+	const DATA_SCHEMA_VERSION = 2;
 
 	const MIN_PHP_VERSION = '7.4';
 

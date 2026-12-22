@@ -21,6 +21,8 @@ final class Central_Result {
 	const AI_IMAGES_LOADED      = 'ai_images_loaded';
 	const RIGHTS_EVIDENCE_LOADED = 'rights_evidence_loaded';
 	const TRIAL_LOADED          = 'trial_loaded';
+	/** FC-F-043 — GET /api/v1/content-withdrawals decoded. */
+	const WITHDRAWALS_LOADED    = 'withdrawals_loaded';
 	const UNAUTHENTICATED       = 'unauthenticated';
 	const SCOPE_DENIED          = 'scope_denied';
 	const WRONG_AUDIENCE        = 'wrong_audience';
@@ -123,6 +125,15 @@ final class Central_Result {
 		return new self( self::TRIAL_LOADED, $payload, null, null );
 	}
 
+	/**
+	 * FC-F-043 published-content withdrawal — GET /api/v1/content-withdrawals decoded page.
+	 *
+	 * @param array $payload {items: array{articleId:string,withdrawnAt:string,reason:string}[], nextCursor: string|null, hasMore: bool}
+	 */
+	public static function withdrawals_loaded( array $payload ) {
+		return new self( self::WITHDRAWALS_LOADED, $payload, null, null );
+	}
+
 	public static function unauthenticated() {
 		return new self( self::UNAUTHENTICATED, null, null, null );
 	}
@@ -223,6 +234,11 @@ final class Central_Result {
 	/** @return array|null The raw decoded trial body, only when outcome() === TRIAL_LOADED. */
 	public function trial() {
 		return self::TRIAL_LOADED === $this->outcome ? $this->payload : null;
+	}
+
+	/** @return array{items:array[],nextCursor:string|null,hasMore:bool}|null Only when outcome() === WITHDRAWALS_LOADED. */
+	public function withdrawals_page() {
+		return self::WITHDRAWALS_LOADED === $this->outcome ? $this->payload : null;
 	}
 
 	public function retry_after_seconds() {

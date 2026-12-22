@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       FeedCentral Connector
  * Description:       Connects this WordPress site to a FeedCentral instance, syncs articles into real WordPress Posts, and optionally localizes source media. Capability availability (such as AI-rewritten text or localized images) is controlled server-side by the Site's assigned FeedCentral Plan.
- * Version:           1.1.2
+ * Version:           1.2.0
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            FeedCentral

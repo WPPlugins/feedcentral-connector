@@ -2,9 +2,9 @@
 Contributors: techland
 Tags: news, syndication
 Requires at least: 6.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.1.2
+Stable tag: 1.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -33,6 +33,7 @@ This plugin is a client for the **FeedCentral service**. By default it communica
 * The API Credential is sent as an `Authorization` header on each request to your configured FeedCentral endpoint. It is never sent anywhere else.
 * Depending on the action you take, this plugin may send your chosen category subscriptions, sync cursor/page-size values, and article IDs (previously issued to you by your FeedCentral instance) to that instance. As of 1.1.0, every authenticated request also includes this plugin's own installed version number in a `FeedCentral-Connector-Version` request header, so FeedCentral can support compatibility across Connector versions. The plugin's own request payloads and headers never intentionally include your admin email, current user identity, or visitor data. One exception, not specific to this plugin: every outbound request uses WordPress core's own HTTP API, which by default attaches a `User-Agent` header naming your WordPress version and site URL to every remote request any plugin makes (WordPress's own default behavior, not something this plugin adds or can avoid without deviating from that shared, standard mechanism).
 * In Localized media mode (the default for a new installation), the plugin also downloads each article's image directly from the source publisher's own image URL (a third-party server named in the article data FeedCentral returns) into your Media Library. An administrator can switch to External mode at any time, in which case no image is downloaded and only the publisher's image URL is recorded.
+* As of 1.2.0, each sync also asks your FeedCentral instance which licensed full articles have been withdrawn because the rights behind them ended. The plugin moves the matching FeedCentral posts on your site to the WordPress Trash (recoverable by you) and never recreates them. Only posts this plugin created are ever affected.
 * Synced articles and any localized images become ordinary WordPress Posts and Media Library items, stored the same way as content you create yourself.
 
 = Privacy =
@@ -97,6 +98,23 @@ By default, the hosted FeedCentral service at https://feedcentral.io (API at htt
 
 == Changelog ==
 
+= 1.2.0 =
+Consolidated release after 1.1.2 (version 1.1.3 was never published; its fixes are included here).
+
+* One-click connection now works for HTTP sites and sites whose WordPress Address and Site Address differ; new Finish connecting button.
+* Licence credit: when an article comes from a source whose licence requires a credit line (for example Creative Commons or the UK Open Government Licence), the post ends with one short credit paragraph (class `feedcentral-attribution`) naming the source, the licence and, where the licence requires it, that changes were made. Articles without such a requirement are unchanged.
+* Rights withdrawal: when FeedCentral withdraws a licensed full article because the rights behind it ended, the next sync moves the matching post to the Trash (you can restore it) and does not recreate it.
+
+* A post you move to the trash or delete is no longer recreated by a later sync. Restoring it from the trash makes it eligible again. Posts already in the trash when you update are recognised too.
+* An article whose topic has no WordPress category yet no longer holds up the articles behind it. It is set aside and published automatically on the next sync after you map the topic; the Overview and Publishing pages show which topics need a category.
+* When your delivery allowance is used up, a sync now stops after one request instead of repeating identical requests.
+* Clearer messages when FeedCentral is temporarily unavailable (HTTP 500/503): nothing is lost and the next sync retries automatically.
+* Every refusal now says what to do next, with a direct link: no active plan or Trial (Plans & Billing in the FeedCentral Portal), allowance used up (usage and upgrade), key revoked or wrong key (reconnect), connection lost (troubleshooting).
+* The Trial page explains each reason a Trial was not granted (already used by this site, this installation, your account or organization; verified account needed) and links to the plans page.
+* New "Getting started" checklist on the Settings page: create an account, verify your e-mail, connect, Trial or plan active, topics and categories, first article. Rendering it makes no request to FeedCentral.
+* The Overview tells owners who registered and verified their e-mail to click Connect FeedCentral again (a connection request expires after 10 minutes).
+* Tested with WordPress 7.2.
+
 = 1.1.2 =
 * Security hardening (WordPress.org plugin review): every admin form handler now verifies the user's capability and the form's nonce before any submitted value is read, and then works only with unslashed, sanitized input. Per-article actions (retry image, mark rights evidence reviewed) also require permission to edit that specific post.
 * The one-click connection redirect now uses WordPress's safe-redirect API (only the FeedCentral Portal host is allowed).
@@ -129,3 +147,8 @@ By default, the hosted FeedCentral service at https://feedcentral.io (API at htt
 * Admin status pages: Overview, Settings, News Selection, Sync, Media, AI Usage, AI Images, Rights Evidence, Diagnostics.
 * Rights Evidence review page with a Site-local "reviewed" workflow marker.
 * `uninstall.php`: removes plugin-owned configuration and the stored credential; preserves Posts, Media Library items, and content-bound bookkeeping.
+
+== Upgrade Notice ==
+
+= 1.2.0 =
+One-click connection now works for more sites; posts you trashed or deleted are no longer recreated by a sync; posts whose article rights ended are moved to the Trash; refusals (no plan, allowance used, key revoked) now link to the next step. Settings, connection and articles are kept.

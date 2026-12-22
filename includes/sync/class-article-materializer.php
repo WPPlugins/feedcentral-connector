@@ -91,6 +91,9 @@ final class Article_Materializer {
 	/** P1 fix — another concurrent execution won the real, DB-atomic Identity_Claim_Store race for this exact article id. Same FAILED/cursor-holds/idempotent-retry treatment as every other transient hold: by the time this page is retried, the winner has either finished (this run's own find_existing_post_id() will then see the real Post and take the ordinary update() path) or itself crashed and released the claim (retryable). Never two Posts for one article. */
 	const REASON_CONCURRENT_CREATION = 'concurrent_creation';
 
+	/** The post for this article was trashed/deleted by the site owner; it is deliberately not recreated. */
+	const REASON_DELETED_BY_OWNER = 'deleted_by_owner';
+
 	/** @var Publishing_Settings */
 	private $publishing_settings;
 
@@ -100,7 +103,11 @@ final class Article_Materializer {
 	/** @var Identity_Claim_Store P1 fix — the real atomicity gate before create(); see that class's own doc comment. */
 	private $identity_claims;
 
-	public function __construct( ?Publishing_Settings $publishing_settings = null, ?Post_Author_Settings $post_author_settings = null, ?Identity_Claim_Store $identity_claims = null ) {
+	/** @var Deleted_Article_Store Posts the site owner removed on purpose are never silently recreated. */
+	private $deleted_articles;
+
+	public function __construct( ?Publishing_Settings $publishing_settings = null, ?Post_Author_Settings $post_author_settings = null, ?Identity_Claim_Store $identity_claims = null, ?Deleted_Article_Store $deleted_articles = null ) {
+		$this->deleted_articles     = $deleted_articles ?: new Deleted_Article_Store();
 		$this->publishing_settings  = $publishing_settings ?: new Publishing_Settings();
 		$this->post_author_settings = $post_author_settings ?: new Post_Author_Settings();
 		$this->identity_claims      = $identity_claims ?: new Identity_Claim_Store();
@@ -134,6 +141,10 @@ final class Article_Materializer {
 		$existing_post_id = $this->find_existing_post_id( $article_id );
 
 		if ( null === $existing_post_id ) {
+			// The site owner trashed or deleted this article's post on purpose: leave it removed. A terminal, successful outcome (the cursor may advance).
+			if ( $this->deleted_articles->has( $article_id ) ) {
+				return $this->result( self::OUTCOME_UNCHANGED, null, self::REASON_DELETED_BY_OWNER );
+			}
 			// Content Sync wave — checked BEFORE the mapping check below, deliberately: an article
 			// that would also have failed on no_mapping still correctly reports as rate_limited when
 			// both are true, since either reason produces the exact same safe "withheld, cursor does
@@ -435,6 +446,79 @@ final class Article_Materializer {
 		// own doc comment for the full reasoning.
 		update_post_meta( $post_id, Post_Meta_Keys::SEO_TITLE_SUGGESTION, Seo_Suggestion::seo_title_suggestion( $item ) );
 		update_post_meta( $post_id, Post_Meta_Keys::SEO_DESCRIPTION_SUGGESTION, Seo_Suggestion::seo_description_suggestion( $item ) );
+
+		// FC-F-080 — the licence-required credit, refreshed every sync; removed when Central no longer sends one.
+		$attribution = $this->attribution( $item );
+		if ( null === $attribution ) {
+			delete_post_meta( $post_id, Post_Meta_Keys::ATTRIBUTION );
+		} else {
+			update_post_meta( $post_id, Post_Meta_Keys::ATTRIBUTION, wp_json_encode( $attribution ) );
+		}
+	}
+
+	/**
+	 * FC-F-080 — the item's `attribution` object, sanitized, or null when absent/empty. Central sends it ONLY when the
+	 * article's source licence requires a credit line (owner directive 2026-12-02: visible attribution exclusively where
+	 * the applicable licence requires it); every other item has none and keeps the "Visible Attribution Removal" presentation.
+	 */
+	private function attribution( array $item ) {
+		if ( ! isset( $item['attribution'] ) || ! is_array( $item['attribution'] ) ) {
+			return null;
+		}
+
+		$raw  = $item['attribution'];
+		$text = isset( $raw['text'] ) && is_string( $raw['text'] ) ? sanitize_text_field( $raw['text'] ) : '';
+		if ( '' === $text ) {
+			return null;
+		}
+
+		return array(
+			'text'        => $text,
+			'sourceName'  => isset( $raw['sourceName'] ) && is_string( $raw['sourceName'] ) ? sanitize_text_field( $raw['sourceName'] ) : '',
+			'sourceUrl'   => isset( $raw['sourceUrl'] ) && is_string( $raw['sourceUrl'] ) ? esc_url_raw( $raw['sourceUrl'] ) : '',
+			'licenceName' => isset( $raw['licenceName'] ) && is_string( $raw['licenceName'] ) ? sanitize_text_field( $raw['licenceName'] ) : '',
+			'licenceUrl'  => isset( $raw['licenceUrl'] ) && is_string( $raw['licenceUrl'] ) ? esc_url_raw( $raw['licenceUrl'] ) : '',
+			'modified'    => isset( $raw['modified'] ) && true === $raw['modified'],
+		);
+	}
+
+	/**
+	 * FC-F-080 — one escaped paragraph: the credit text, a link to the original article, the licence (linked when a URL is
+	 * given) and "Changes were made." when Central marks the delivered text as a modification the licence must disclose.
+	 * Empty string when the item carries no credit, so every other item's post_content stays byte-for-byte unchanged.
+	 * Only http(s) URLs are linked.
+	 */
+	private function attribution_html( array $item ) {
+		$a = $this->attribution( $item );
+		if ( null === $a ) {
+			return '';
+		}
+
+		$html = esc_html( $a['text'] );
+
+		if ( $this->is_http_url( $a['sourceUrl'] ) ) {
+			$label = '' !== $a['sourceName'] ? $a['sourceName'] : __( 'original article', 'feedcentral-connector' );
+			$html .= ' ' . esc_html__( 'Original:', 'feedcentral-connector' )
+				. ' <a href="' . esc_url( $a['sourceUrl'] ) . '" rel="nofollow noopener">' . esc_html( $label ) . '</a>.';
+		}
+
+		if ( '' !== $a['licenceName'] ) {
+			$licence = esc_html( $a['licenceName'] );
+			if ( $this->is_http_url( $a['licenceUrl'] ) ) {
+				$licence = '<a href="' . esc_url( $a['licenceUrl'] ) . '" rel="license noopener">' . $licence . '</a>';
+			}
+			$html .= ' ' . esc_html__( 'Licence:', 'feedcentral-connector' ) . ' ' . $licence . '.';
+		}
+
+		if ( $a['modified'] ) {
+			$html .= ' ' . esc_html__( 'Changes were made.', 'feedcentral-connector' );
+		}
+
+		return '<p class="feedcentral-attribution">' . $html . '</p>';
+	}
+
+	private function is_http_url( $url ) {
+		return is_string( $url ) && 1 === preg_match( '#^https?://#i', $url );
 	}
 
 	/**
@@ -513,6 +597,10 @@ final class Article_Materializer {
 	 * untouched by this wave) and via Central's own Article/Rights Evidence records, neither of
 	 * which this method ever touched. `post_content` is now `GeneratedBody` (or the description
 	 * fallback) and nothing else.
+	 *
+	 * FC-F-080 (1.2.0, owner directive 2026-12-02, a narrow exception to the decision above) — when, and only when,
+	 * Central's item carries an `attribution` object (its source licence REQUIRES a credit line), one escaped
+	 * `<p class="feedcentral-attribution">` paragraph is appended (attribution_html()). Items without it are unchanged.
 	 */
 	private function built_content( array $item ) {
 		if ( isset( $item['effectiveBody'] ) && is_string( $item['effectiveBody'] ) && '' !== trim( $item['effectiveBody'] ) ) {
@@ -521,6 +609,8 @@ final class Article_Materializer {
 			$description = $this->effective_description( $item );
 			$html         = '<p>' . esc_html( $description ) . '</p>';
 		}
+
+		$html .= $this->attribution_html( $item );
 
 		return wp_kses_post( $html );
 	}

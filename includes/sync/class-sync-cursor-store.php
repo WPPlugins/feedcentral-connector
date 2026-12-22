@@ -48,7 +48,7 @@ final class Sync_Cursor_Store {
 		return isset( $state['cursor'] ) && is_string( $state['cursor'] ) ? $state['cursor'] : null;
 	}
 
-	/** @return array{cursor:string|null,last_attempt_at:int|null,last_success_at:int|null,last_outcome:string|null,last_error_summary:string|null,last_counts:array|null} Full status, safe to render in the admin UI (no secret, no raw response body). */
+	/** @return array{cursor:string|null,last_attempt_at:int|null,last_success_at:int|null,last_outcome:string|null,last_error_summary:string|null,last_counts:array|null,last_error_reason:string|null} Full status, safe to render in the admin UI (no secret, no raw response body). */
 	public function state() {
 		$value = get_option( self::OPTION_NAME, array() );
 		if ( ! is_array( $value ) ) {
@@ -74,6 +74,7 @@ final class Sync_Cursor_Store {
 				'last_success_at'    => (int) $timestamp,
 				'last_outcome'       => self::OUTCOME_SUCCESS,
 				'last_error_summary' => null,
+				'last_error_reason'  => null,
 				'last_counts'        => $counts,
 			)
 		);
@@ -88,11 +89,14 @@ final class Sync_Cursor_Store {
 	 * @param array<string,int>  $counts    Whatever this run tallied before stopping.
 	 * @param int                $timestamp Caller-supplied, see record_success().
 	 */
-	public function record_failure( $outcome, $summary, array $counts, $timestamp ) {
+	public function record_failure( $outcome, $summary, array $counts, $timestamp, $reason = null ) {
 		$state                      = $this->state();
 		$state['last_attempt_at']    = (int) $timestamp;
 		$state['last_outcome']       = (string) $outcome;
 		$state['last_error_summary'] = (string) $summary;
+		// 1.2.0 — the Central_Result outcome behind an OUTCOME_CENTRAL_ERROR (e.g. 'capability_not_entitled'), so the admin UI can offer the
+		// matching next step (Refusal_Guidance). Null for every other failure. Absent in a state written by 1.1.2: empty_state() supplies null.
+		$state['last_error_reason']  = null !== $reason ? (string) $reason : null;
 		$state['last_counts']        = $counts;
 		// 'cursor' and 'last_success_at' are deliberately NOT touched here.
 		$this->save( $state );
@@ -110,6 +114,7 @@ final class Sync_Cursor_Store {
 			'last_outcome'       => null,
 			'last_error_summary' => null,
 			'last_counts'        => null,
+			'last_error_reason'  => null,
 		);
 	}
 }

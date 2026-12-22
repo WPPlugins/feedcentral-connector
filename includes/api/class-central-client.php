@@ -224,6 +224,60 @@ final class Central_Client {
 				'items'      => $decoded['items'],
 				'nextCursor' => $decoded['nextCursor'],
 				'hasMore'    => (bool) $decoded['hasMore'],
+				// Additive (absent on older servers => false): Central trimmed this page because the delivery allowance is used up (or delivery is momentarily paused): re-reading cannot yield more until it renews.
+				'deliveryPaused' => ! empty( $decoded['deliveryPaused'] ),
+			)
+		);
+	}
+
+	/**
+	 * FC-F-043 published-content withdrawal — GET /api/v1/content-withdrawals: the articles whose derived full body Central withdrew for this Site
+	 * (the rights behind it ended), oldest first. Same feed.read scope, never charged. A Central that predates the endpoint answers 404, which maps to
+	 * UNEXPECTED_STATUS like any other unknown route (the caller treats that as "nothing to do yet").
+	 *
+	 * @param string|null $cursor Opaque, from a prior page's nextCursor; null/empty = from the beginning.
+	 * @param int|null    $limit  Page size, or null for Central's default.
+	 */
+	public function content_withdrawals( $cursor = null, $limit = null ) {
+		$query = array();
+		if ( null !== $cursor && '' !== $cursor ) {
+			$query['cursor'] = $cursor;
+		}
+		if ( null !== $limit ) {
+			$query['limit'] = (string) $limit;
+		}
+
+		$route = '/api/v1/content-withdrawals' . ( ! empty( $query ) ? '?' . http_build_query( $query ) : '' );
+		$url   = Central_Url::build_route( $this->base_url, $route );
+
+		try {
+			$response = $this->transport->request( 'GET', $url, $this->auth_headers(), $this->timeout_seconds );
+		} catch ( Http_Transport_Exception $exception ) {
+			return Central_Result::unavailable();
+		}
+
+		$common = $this->map_common_outcome( $response );
+		if ( null !== $common ) {
+			return $common;
+		}
+
+		$decoded = json_decode( $response->body(), true );
+		if ( ! is_array( $decoded ) || ! isset( $decoded['items'], $decoded['hasMore'] )
+			|| ! is_array( $decoded['items'] ) || ! array_key_exists( 'nextCursor', $decoded ) ) {
+			return Central_Result::malformed_response();
+		}
+
+		foreach ( $decoded['items'] as $item ) {
+			if ( ! is_array( $item ) || ! isset( $item['articleId'] ) || ! is_string( $item['articleId'] ) || '' === $item['articleId'] ) {
+				return Central_Result::malformed_response();
+			}
+		}
+
+		return Central_Result::withdrawals_loaded(
+			array(
+				'items'      => $decoded['items'],
+				'nextCursor' => is_string( $decoded['nextCursor'] ) ? $decoded['nextCursor'] : null,
+				'hasMore'    => (bool) $decoded['hasMore'],
 			)
 		);
 	}

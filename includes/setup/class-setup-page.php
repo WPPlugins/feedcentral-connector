@@ -18,6 +18,7 @@
 
 namespace NewsCentralConnector\Setup;
 
+use NewsCentralConnector\Admin\Admin_Controller;
 use NewsCentralConnector\Admin\Admin_Page;
 use NewsCentralConnector\Admin\Request_Input;
 use NewsCentralConnector\Admin\Settings_Controller;
@@ -263,6 +264,8 @@ final class Setup_Page {
 			'connect_already_used'          => array( 'error', __( 'That connection request was already used. Click "Connect FeedCentral" to start a new one.', 'feedcentral-connector' ) ),
 			'connect_expired'               => array( 'error', __( 'The connection request expired. Click "Connect FeedCentral" to start a new one.', 'feedcentral-connector' ) ),
 			'connect_unavailable'           => array( 'error', __( 'Could not reach FeedCentral to finish connecting, so nothing was saved. Check that this site can make outbound HTTPS requests, then click "Connect FeedCentral" again.', 'feedcentral-connector' ) ),
+			'connect_not_authorized_yet'    => array( 'warning', __( 'FeedCentral has not approved this connection yet. Finish signing in and click Authorize in the FeedCentral window, then press "Finish connecting" again.', 'feedcentral-connector' ) ),
+			'connect_no_pending_attempt'    => array( 'error', __( 'There is no connection attempt to finish (it may have expired after 10 minutes). Click "Connect FeedCentral" to start again.', 'feedcentral-connector' ) ),
 			'connect_malformed_response'    => array( 'error', __( 'FeedCentral returned an unexpected answer, so nothing was saved. Click "Connect FeedCentral" to try again; if it keeps happening, contact FeedCentral support.', 'feedcentral-connector' ) ),
 			'invalid_url'                   => array( 'error', __( 'The FeedCentral address is not valid. Enter a full https:// address and try again.', 'feedcentral-connector' ) ),
 			'credential_externally_managed' => array( 'error', __( 'The credential for this site is managed in wp-config.php, so it cannot be changed here.', 'feedcentral-connector' ) ),
@@ -345,6 +348,8 @@ final class Setup_Page {
 		);
 		echo '<p><a class="button button-primary button-hero" href="' . esc_url( $oauth_start_url ) . '">' . esc_html__( 'Connect FeedCentral', 'feedcentral-connector' ) . '</a></p>';
 
+		$this->render_finish_connecting();
+
 		echo '<details class="ncc-setup-advanced"><summary>' . esc_html__( 'Advanced: enter a credential manually', 'feedcentral-connector' ) . '</summary>';
 		echo '<p class="description">' . esc_html__( 'Paste an API Credential from your FeedCentral Portal directly — useful if one-click connection is unavailable from this server.', 'feedcentral-connector' ) . '</p>';
 
@@ -359,6 +364,26 @@ final class Setup_Page {
 		submit_button( __( 'Connect', 'feedcentral-connector' ) );
 		echo '</form>';
 		echo '</details>';
+	}
+
+	/**
+	 * FC-I-279 — while a one-click attempt is in flight, offer to finish it from here (the Portal tells the customer to do this when it
+	 * cannot send the browser back, e.g. a WordPress Address on another domain). The form carries only a nonce; the verifier stays on
+	 * this server and is redeemed over the plugin's own HTTPS call.
+	 */
+	private function render_finish_connecting() {
+		if ( ! ( new Connect_State() )->has_pending_attempt() ) {
+			return;
+		}
+
+		echo '<div class="ncc-setup-finish">';
+		echo '<p class="description">' . esc_html__( 'Already approved the connection in FeedCentral but were not brought back here? Finish connecting now (within 10 minutes of clicking "Connect FeedCentral").', 'feedcentral-connector' ) . '</p>';
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+		wp_nonce_field( Admin_Controller::OAUTH_FINISH_NONCE_ACTION, Admin_Controller::OAUTH_FINISH_NONCE_FIELD );
+		echo '<input type="hidden" name="action" value="' . esc_attr( Admin_Controller::OAUTH_FINISH_ACTION ) . '" />';
+		submit_button( __( 'Finish connecting', 'feedcentral-connector' ), 'secondary', 'submit', false );
+		echo '</form>';
+		echo '</div>';
 	}
 
 	// ---------------------------------------------------------------- Choose News
